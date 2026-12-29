@@ -1,0 +1,223 @@
+{
+  "v": 2,
+  "cur": 1798511920723,
+  "foods": [
+    {
+      "id": 1,
+      "name": "Chicken breast (raw)",
+      "cat": "protein",
+      "p": 23,
+      "c": 0,
+      "f": 2,
+      "max": 500,
+      "def": 150
+    },
+    {
+      "id": 2,
+      "name": "White rice (dry)",
+      "cat": "carb",
+      "p": 7,
+      "c": 80,
+      "f": 0.6,
+      "max": 200,
+      "def": 60
+    },
+    {
+      "id": 3,
+      "name": "Olive oil",
+      "cat": "fat",
+      "p": 0,
+      "c": 0,
+      "f": 100,
+      "max": 40,
+      "def": 10
+    },
+    {
+      "id": 4,
+      "name": "Avocado",
+      "cat": "fat",
+      "p": 2,
+      "c": 9,
+      "f": 15,
+      "max": 300,
+      "def": 70
+    },
+    {
+      "id": 5,
+      "name": "Ranch dressing",
+      "cat": "fat",
+      "p": 1,
+      "c": 6,
+      "f": 30,
+      "max": 100,
+      "def": 30
+    },
+    {
+      "id": 6,
+      "name": "Banana",
+      "cat": "carb",
+      "p": 1.1,
+      "c": 23,
+      "f": 0.3,
+      "max": 300,
+      "def": 120
+    }
+  ],
+  "templates": [
+    {
+      "id": 5,
+      "name": "Pre-Lift",
+      "target": [
+        20,
+        50,
+        1
+      ],
+      "items": []
+    },
+    {
+      "id": 1798511638353,
+      "name": "Post-Lift",
+      "target": [
+        35,
+        60,
+        4
+      ],
+      "items": []
+    },
+    {
+      "id": 1798511694337,
+      "name": "Training Day Lunch",
+      "target": [
+        30,
+        60,
+        15
+      ],
+      "items": []
+    },
+    {
+      "id": 1798511759331,
+      "name": "Training Day Dinner",
+      "target": [
+        30,
+        50,
+        20
+      ],
+      "items": []
+    },
+    {
+      "id": 1798511807502,
+      "name": "Training Day Post-Dinner",
+      "target": [
+        30,
+        55,
+        15
+      ],
+      "items": []
+    },
+    {
+      "id": 1798511854459,
+      "name": "Pre-Run (2x Day)",
+      "target": [
+        1,
+        40,
+        0
+      ],
+      "items": [
+        {
+          "id": 6,
+          "pin": null
+        }
+      ]
+    },
+    {
+      "id": 1798511920723,
+      "name": "Pre-Run (run-only)",
+      "target": [
+        1,
+        40,
+        0
+      ],
+      "items": [
+        {
+          "id": 6,
+          "pin": null
+        }
+      ]
+    },
+    {
+      "id": 1798513219009,
+      "name": "Post-run (run-only)",
+      "target": [
+        35,
+        55,
+        4
+      ],
+      "items": [
+        {
+          "id": 6,
+          "pin": null
+        }
+      ]
+    },
+    {
+      "id": 1798513259478,
+      "name": "Rest Breakfast",
+      "target": [
+        35,
+        70,
+        10
+      ],
+      "items": [
+        {
+          "id": 6,
+          "pin": null
+        }
+      ]
+    },
+    {
+      "id": 1798513273870,
+      "name": "Rest Lunch",
+      "target": [
+        35,
+        60,
+        15
+      ],
+      "items": [
+        {
+          "id": 6,
+          "pin": null
+        }
+      ]
+    },
+    {
+      "id": 1798513285218,
+      "name": "Rest Dinner",
+      "target": [
+        40,
+        60,
+        15
+      ],
+      "items": [
+        {
+          "id": 6,
+          "pin": null
+        }
+      ]
+    },
+    {
+      "id": 1798513308845,
+      "name": "Rest Post-Dinner",
+      "target": [
+        40,
+        50,
+        15
+      ],
+      "items": [
+        {
+          "id": 6,
+          "pin": null
+        }
+      ]
+    }
+  ]
+}
