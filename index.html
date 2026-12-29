@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Meal Macros</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  body{font-family:-apple-system,system-ui,sans-serif;margin:0 auto;padding:12px;max-width:640px;background:#f5f5f7;color:#111}
+  h2{margin:16px 0 6px;font-size:18px}
+  section{background:#fff;border-radius:12px;padding:12px;margin-bottom:12px}
+  input,select,button{font-size:16px;padding:8px;margin:2px 0;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}
+  button{background:#0a84ff;color:#fff;border:0}
+  button.sec{background:#e5e5ea;color:#111}
+  button.del{background:none;color:#c00;padding:2px 8px}
+  .chip{background:#e5e5ea;color:#111;border-radius:16px;padding:6px 12px;margin:2px}
+  .chip.on{background:#0a84ff;color:#fff}
+  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .row input{flex:1;min-width:70px}
+  .card{padding:8px 0;border-bottom:1px solid #eee}
+  .card .top{display:flex;align-items:center;gap:8px}
+  .card .top b{flex:1}
+  .g{font-size:20px;font-weight:600;min-width:70px;text-align:right}
+  .card input[type=range]{width:100%;margin:6px 0 0;padding:0}
+  .pinbtn{background:#e5e5ea;color:#555;font-size:12px;padding:4px 8px}
+  .card.pinned .pinbtn{background:#ff9f0a;color:#fff}
+  .small{font-size:12px;color:#666}
+  table{width:100%;border-collapse:collapse}
+  td,th{text-align:left;padding:4px 2px}
+  .warn{color:#c00;font-size:13px;margin-top:6px}
+  .lib{display:flex;align-items:center;gap:8px;padding:4px 0}
+  .lib span{flex:1}
+  #scanmodal{display:none;position:fixed;inset:0;background:#000;z-index:100;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px}
+  #reader{width:100%;max-width:480px}
+  #scanmodal .hint{color:#fff;font-size:14px;text-align:center}
+</style>
+</head>
+<body>
+
+<div id="scanmodal">
+  <div class="hint">Point the camera at a barcode</div>
+  <div id="reader"></div>
+  <div class="row">
+    <button class="sec" onclick="scanTypeInstead()">Type it instead</button>
+    <button class="sec" onclick="scanCancel()">Cancel</button>
+  </div>
+</div>
+
+<h2>Template</h2>
+<section>
+  <div id="tpls"></div>
+  <div class="row" style="margin-top:6px">
+    <button class="sec" onclick="renameTpl()">Rename</button>
+    <button class="sec" onclick="delTpl()">Delete</button>
+  </div>
+</section>
+
+<h2>Target (this meal)</h2>
+<section>
+  <div class="row">
+    <input id="tp" type="number" placeholder="Protein g" inputmode="decimal" oninput="setTarget()">
+    <input id="tc" type="number" placeholder="Carbs g" inputmode="decimal" oninput="setTarget()">
+    <input id="tf" type="number" placeholder="Fat g" inputmode="decimal" oninput="setTarget()">
+  </div>
+  <div id="totals"></div>
+</section>
+
+<h2>Foods in this meal</h2>
+<section>
+  <div id="items"></div>
+  <button class="sec" onclick="releaseAll()" style="margin-top:8px">Release all pins</button>
+</section>
+
+<h2>Add from library</h2>
+<section>
+  <input id="q" placeholder="Search library" oninput="renderLib()" style="width:100%">
+  <div id="lib"></div>
+</section>
+
+<h2>New food</h2>
+<section>
+  <div class="row">
+    <input id="bc" placeholder="Barcode" inputmode="numeric">
+    <button onclick="scanThenLookup()">Scan</button>
+    <button class="sec" onclick="lookup()">Look up</button>
+  </div>
+  <div class="row"><input id="nm" placeholder="Name"></div>
+  <div class="row">
+    <select id="cat">
+      <option value="protein">Protein</option>
+      <option value="carb">Carb</option>
+      <option value="fat">Fat</option>
+      <option value="other">Mixed / other</option>
+    </select>
+    <input id="mx" type="number" placeholder="Max g" inputmode="decimal">
+    <input id="df" type="number" placeholder="Default g" inputmode="decimal">
+  </div>
+  <div class="small">Macros per 100 g</div>
+  <div class="row">
+    <input id="p" type="number" placeholder="P" inputmode="decimal">
+    <input id="c" type="number" placeholder="C" inputmode="decimal">
+    <input id="f" type="number" placeholder="F" inputmode="decimal">
+  </div>
+  <button onclick="addFood()">Save to library</button>
+</section>
+
+<section>
+  <button class="sec" onclick="exportData()">Export JSON</button>
+  <button class="sec" onclick="document.getElementById('imp').click()">Import JSON</button>
+  <input id="imp" type="file" accept=".json" style="display:none" onchange="importData(event)">
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const KEY = 'mealmacros_v2';
+const I = (...ids) => ids.map(id => ({id, pin:null}));
+
+// ---------- data model ----------
+// food: {id, name, cat, p, c, f (per 100 g), max, def, barcode?}
+// template: {id, name, target:[p,c,f], items:[{id, pin:null|grams}]}
+const DEFAULT = {
+  v: 2, cur: 1,
+  foods: [
+    {id:1, name:'Chicken breast (raw)', cat:'protein', p:23, c:0,  f:2,   max:500, def:150},
+    {id:2, name:'White rice (dry)',     cat:'carb',    p:7,  c:80, f:0.6, max:200, def:60},
+    {id:3, name:'Olive oil',            cat:'fat',     p:0,  c:0,  f:100, max:40,  def:10},
+    {id:4, name:'Avocado',              cat:'fat',     p:2,  c:9,  f:15,  max:300, def:70},
+    {id:5, name:'Ranch dressing',       cat:'fat',     p:1,  c:6,  f:30,  max:100, def:30},
+    {id:6, name:'Banana',               cat:'carb',    p:1.1,c:23, f:0.3, max:300, def:120}
+  ],
+  templates: [
+    {id:1, name:'Pre-workout',  target:[20,50,5],  items:I(6)},
+    {id:2, name:'Post-workout', target:[40,70,8],  items:I(1,2)},
+    {id:3, name:'Pre-run',      target:[10,40,3],  items:I(6)},
+    {id:4, name:'Dinner',       target:[45,60,20], items:I(1,2,3,4,5)},
+    {id:5, name:'Post-dinner',  target:[25,10,5],  items:[]}
+  ]
+};
+
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
+if (!S || S.v !== 2) S = JSON.parse(JSON.stringify(DEFAULT));
+
+const save  = () => localStorage.setItem(KEY, JSON.stringify(S));
+const tpl   = () => S.templates.find(t => t.id === S.cur) || S.templates[0];
+const food  = id => S.foods.find(f => f.id === id);
+
+// ---------- solver ----------
+// Pinned foods are subtracted from the target. Free foods solve a bounded
+// least-squares problem with a weak pull toward each food's default amount.
+function compute(t){
+  const amt = {}, res = [...t.target], free = [];
+  for (const it of t.items){
+    const f = food(it.id); if (!f) continue;
+    if (it.pin != null){
+      amt[f.id] = it.pin;
+      res[0] -= f.p*it.pin/100; res[1] -= f.c*it.pin/100; res[2] -= f.f*it.pin/100;
+    } else free.push(f);
+  }
+  const n = free.length;
+  const A  = free.map(f => [f.p/100, f.c/100, f.f/100]);
+  const hi = free.map(f => f.max || 500);
+  const x0 = free.map((f, i) => Math.min(f.def || 0, hi[i]));
+  const x = x0.slice(), lam = 0.0005;
+  for (let it = 0; it < 2000; it++){
+    for (let j = 0; j < n; j++){
+      let num = lam*x0[j], den = lam;
+      for (let k = 0; k < 3; k++){
+        let s = 0;
+        for (let i = 0; i < n; i++) if (i !== j) s += A[i][k]*x[i];
+        num += A[j][k]*(res[k] - s);
+        den += A[j][k]*A[j][k];
+      }
+      x[j] = Math.min(hi[j], Math.max(0, num/den));
+    }
+  }
+  free.forEach((f, i) => amt[f.id] = x[i]);
+  return amt;
+}
+
+// ---------- rendering ----------
+function render(){
+  $('tpls').innerHTML = S.templates.map(t =>
+    `<button class="chip ${t.id === tpl().id ? 'on' : ''}" onclick="setTpl(${t.id})">${esc(t.name)}</button>`
+  ).join('') + `<button class="chip" onclick="newTpl()">+ New</button>`;
+
+  const t = tpl();
+  ['tp','tc','tf'].forEach((id, k) => $(id).value = t.target[k] || '');
+
+  $('items').innerHTML = t.items.map(it => {
+    const f = food(it.id); if (!f) return '';
+    return `<div class="card" id="card${f.id}">
+      <div class="top">
+        <b>${esc(f.name)}</b>
+        <span class="g" id="g${f.id}"></span>
+        <button class="pinbtn" id="pin${f.id}" onclick="unpin(${f.id})"></button>
+        <button class="del" onclick="removeItem(${f.id})">x</button>
+      </div>
+      <input type="range" id="r${f.id}" min="0" max="${f.max || 500}" step="1" oninput="slide(${f.id}, this.value)">
+      <div class="small">P${f.p} C${f.c} F${f.f} per 100 g</div>
+    </div>`;
+  }).join('') || '<div class="small">No foods yet. Add some from the library below.</div>';
+
+  renderLib();
+  update();
+}
+
+function renderLib(){
+  const t = tpl(), q = $('q').value.toLowerCase();
+  const inMeal = new Set(t.items.map(i => i.id));
+  const labels = {protein:'Proteins', carb:'Carbs', fat:'Fats', other:'Mixed / other'};
+  let h = '';
+  for (const [cat, label] of Object.entries(labels)){
+    const list = S.foods.filter(f => f.cat === cat && !inMeal.has(f.id) && f.name.toLowerCase().includes(q));
+    if (!list.length) continue;
+    h += `<div class="small" style="margin-top:6px"><b>${label}</b></div>`;
+    h += list.map(f => `<div class="lib"><span>${esc(f.name)} <span class="small">P${f.p} C${f.c} F${f.f}</span></span>
+      <button class="sec" onclick="addItem(${f.id})">+ Add</button>
+      <button class="del" onclick="deleteFood(${f.id})">x</button></div>`).join('');
+  }
+  $('lib').innerHTML = h || '<div class="small">Nothing to add.</div>';
+}
+
+function update(skipId){
+  const t = tpl(), amt = compute(t), got = [0,0,0];
+  for (const it of t.items){
+    const f = food(it.id); if (!f) continue;
+    const g = Math.round(amt[f.id] || 0);
+    if (it.id !== skipId) $('r'+f.id).value = g;
+    $('g'+f.id).textContent = g + ' g';
+    $('card'+f.id).classList.toggle('pinned', it.pin != null);
+    $('pin'+f.id).textContent = it.pin != null ? 'pinned (tap: auto)' : 'auto';
+    got[0] += f.p*g/100; got[1] += f.c*g/100; got[2] += f.f*g/100;
+  }
+  const tg = t.target, kcal = x => Math.round(x[0]*4 + x[1]*4 + x[2]*9);
+  const diff = got.map((v, k) => v - tg[k]);
+  const fmt = d => (d > 0 ? '+' : '') + d.toFixed(1);
+  const off = diff.some(d => Math.abs(d) > 2);
+  $('totals').innerHTML =
+    `<table class="small"><tr><th></th><th>P</th><th>C</th><th>F</th><th>kcal</th></tr>
+     <tr><td>Target</td><td>${tg[0]}</td><td>${tg[1]}</td><td>${tg[2]}</td><td>${kcal(tg)}</td></tr>
+     <tr><td><b>Result</b></td><td><b>${got[0].toFixed(1)}</b></td><td><b>${got[1].toFixed(1)}</b></td><td><b>${got[2].toFixed(1)}</b></td><td><b>${kcal(got)}</b></td></tr>
+     <tr><td>Diff</td><td>${fmt(diff[0])}</td><td>${fmt(diff[1])}</td><td>${fmt(diff[2])}</td><td>${fmt(kcal(got) - kcal(tg))}</td></tr></table>` +
+    (off ? `<div class="warn">Can't hit the target with the current foods/pins/limits. Release a pin, add a food, or raise a max.</div>` : '');
+}
+
+// ---------- interactions ----------
+function slide(id, v){ tpl().items.find(i => i.id === id).pin = +v; save(); update(id); }
+function unpin(id){ tpl().items.find(i => i.id === id).pin = null; save(); update(); }
+function releaseAll(){ tpl().items.forEach(i => i.pin = null); save(); update(); }
+function addItem(id){
+  const t = tpl();
+  if (!t.items.some(i => i.id === id)) t.items.push({id, pin:null});
+  save(); render();
+}
+function removeItem(id){ const t = tpl(); t.items = t.items.filter(i => i.id !== id); save(); render(); }
+function setTarget(){ tpl().target = [+$('tp').value || 0, +$('tc').value || 0, +$('tf').value || 0]; save(); update(); }
+
+function setTpl(id){ S.cur = id; save(); render(); }
+function newTpl(){
+  const name = prompt('Template name?'); if (!name) return;
+  const cur = tpl();
+  const t = {id: Date.now(), name, target: [...cur.target], items: cur.items.map(i => ({id:i.id, pin:i.pin}))};
+  S.templates.push(t); S.cur = t.id; save(); render();
+}
+function renameTpl(){ const n = prompt('New name?', tpl().name); if (n){ tpl().name = n; save(); render(); } }
+function delTpl(){
+  if (S.templates.length < 2) return alert('Keep at least one template.');
+  if (!confirm('Delete template "' + tpl().name + '"?')) return;
+  S.templates = S.templates.filter(t => t.id !== S.cur); S.cur = S.templates[0].id; save(); render();
+}
+
+// ---------- food library ----------
+function addFood(){
+  const name = $('nm').value.trim();
+  if (!name) return alert('Name required');
+  const max = +$('mx').value || 300;
+  S.foods.push({
+    id: Date.now(), name, cat: $('cat').value,
+    p: +$('p').value || 0, c: +$('c').value || 0, f: +$('f').value || 0,
+    max, def: Math.min(+$('df').value || 50, max),
+    barcode: $('bc').value.trim() || undefined
+  });
+  ['bc','nm','p','c','f','mx','df'].forEach(i => $(i).value = '');
+  save(); renderLib();
+}
+function deleteFood(id){
+  if (!confirm('Delete from library and all templates?')) return;
+  S.foods = S.foods.filter(f => f.id !== id);
+  S.templates.forEach(t => t.items = t.items.filter(i => i.id !== id));
+  save(); render();
+}
+
+// ---------- camera scanning ----------
+// scanBarcode() resolves with the scanned string, or null if cancelled.
+// To go native later, replace only this function (VisionKit DataScannerViewController).
+let scanner = null;
+let scanCancel = () => {};
+let scanTypeInstead = () => {};
+
+function scanBarcode(){
+  return new Promise(resolve => {
+    if (typeof Html5Qrcode === 'undefined'){
+      return resolve(prompt('Scanner library not loaded. Enter barcode number:'));
+    }
+    let done = false;
+    const finish = async code => {
+      if (done) return; done = true;
+      try { await scanner.stop(); scanner.clear(); } catch(e) {}
+      scanner = null;
+      $('scanmodal').style.display = 'none';
+      resolve(code);
+    };
+    scanCancel = () => finish(null);
+    scanTypeInstead = () => finish(prompt('Enter barcode number:'));
+
+    $('scanmodal').style.display = 'flex';
+    const F = Html5QrcodeSupportedFormats;
+    scanner = new Html5Qrcode('reader', {
+      formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E],
+      useBarCodeDetectorIfSupported: true,
+      verbose: false
+    });
+    scanner.start(
+      {facingMode: 'environment'},
+      {fps: 10, qrbox: {width: 280, height: 140}},
+      text => finish(text),
+      () => {}                       // per-frame "no code found", ignore
+    ).catch(err => {
+      finish(null);
+      alert('Camera unavailable: ' + err + '\nCheck camera permission for this site, or type the number instead.');
+    });
+  });
+}
+
+// ---------- barcode pipeline ----------
+// scan -> local library -> Open Food Facts -> manual entry
+const normCode = c => String(c).trim().replace(/^0+/, '');   // UPC-A vs EAN-13 leading zero
+
+async function scanThenLookup(){
+  const code = await scanBarcode();
+  if (!code) return;
+  $('bc').value = code.trim();
+  await lookup();
+}
+
+function guessCat(p, c, f){
+  const kp = p*4, kc = c*4, kf = f*9, tot = kp + kc + kf;
+  if (!tot) return 'other';
+  if (kp/tot > 0.5) return 'protein';
+  if (kc/tot > 0.5) return 'carb';
+  if (kf/tot > 0.5) return 'fat';
+  return 'other';
+}
+
+async function lookup(){
+  const code = $('bc').value.trim(); if (!code) return;
+
+  const have = S.foods.find(f => f.barcode && normCode(f.barcode) === normCode(code));
+  if (have){
+    if (confirm(`"${have.name}" is already in your library.\nAdd it to "${tpl().name}"?`)) addItem(have.id);
+    $('bc').value = '';
+    return;
+  }
+
+  try {
+    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=product_name,brands,nutriments`);
+    const j = await r.json();
+    if (j.status !== 1) return alert('Not found in Open Food Facts. Enter the macros manually from the label.');
+    const n = j.product.nutriments || {};
+    const p = n.proteins_100g, c = n.carbohydrates_100g, f = n.fat_100g;
+    $('nm').value = [j.product.brands, j.product.product_name].filter(Boolean).join(' - ');
+    $('p').value = p ?? '';
+    $('c').value = c ?? '';
+    $('f').value = f ?? '';
+    $('cat').value = guessCat(p || 0, c || 0, f || 0);
+    if (p == null || c == null || f == null) alert('Some macros were missing. Fill them in from the label.');
+    else alert('Found it. Check the values against the label, pick max/default grams, then Save.');
+  } catch(e){ alert('Lookup failed (offline?). Enter manually.'); }
+}
+
+// ---------- backup ----------
+function exportData(){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 2)], {type:'application/json'}));
+  a.download = 'mealmacros.json'; a.click();
+}
+function importData(e){
+  const rd = new FileReader();
+  rd.onload = () => {
+    try { const d = JSON.parse(rd.result); if (d.v !== 2) throw 0; S = d; save(); render(); }
+    catch(x){ alert('Not a valid backup file.'); }
+  };
+  rd.readAsText(e.target.files[0]);
+}
+
+render();
+</script>
+</body>
+</html>
