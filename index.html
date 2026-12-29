@@ -39,6 +39,12 @@
   .d-yel{background:#fff3b0}
   .d-blu{background:#c9e2ff}
   .d-grn{background:#c9f2d0}
+  .meal{padding:10px 0;border-bottom:1px solid #eee}
+  .meal .mname{font-size:17px;font-weight:600}
+  .meal details{margin-top:4px;font-size:13px}
+  .meal summary{cursor:pointer;color:#0a84ff}
+  .meal ul{margin:4px 0 0;padding-left:18px}
+  .meal .mbtns{margin-top:6px}
   #scanmodal{display:none;position:fixed;inset:0;background:#000;z-index:100;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px}
   #reader{width:100%;max-width:480px}
   #scanmodal .hint{color:#fff;font-size:14px;text-align:center}
@@ -77,7 +83,16 @@
 <h2>Foods in this meal</h2>
 <section>
   <div id="items"></div>
-  <button class="sec" onclick="releaseAll()" style="margin-top:8px">Release all pins</button>
+  <div class="row" style="margin-top:8px">
+    <button class="sec" onclick="releaseAll()">Release all pins</button>
+    <button onclick="saveMeal()">Save this meal</button>
+  </div>
+</section>
+
+<h2>Saved meals</h2>
+<section>
+  <input id="mq" placeholder="Search saved meals" oninput="renderMeals()" style="width:100%">
+  <div id="meals"></div>
 </section>
 
 <h2>Add from library</h2>
@@ -149,12 +164,16 @@ const r1 = v => +(+v).toFixed(1);
 const r2 = v => +(+v).toFixed(2);
 const servLabel = f => r2(toDisp(unitOf(f), basisOf(f))) + ' ' + unitOf(f);
 const per = f => { const b = basisOf(f); return [f.p/b, f.c/b, f.f/b]; };
+const dispAmt = (u, base) => +toDisp(u, base).toFixed(u === 'oz' ? 1 : 0);   // what you'd actually weigh out
+const kcalOf = x => Math.round(x[0]*4 + x[1]*4 + x[2]*9);
 
 // ---------- data model ----------
 // food: {id, name, cat, unit?, basis?, p, c, f, max, def, barcode?}
 // template: {id, name, target:[p,c,f], items:[{id, pin:null|baseAmount}]}
+// meal (saved): {id, name, date, tplId, tplName, target:[p,c,f], macros:[p,c,f],
+//                items:[{id, name, unit, amt (base units), p, c, f (macros for that amount)}]}
 const DEFAULT = {
-  v: 2, cur: 1,
+  v: 2, cur: 1, meals: [],
   foods: [
     {id:1, name:'Chicken breast (raw)', cat:'protein', p:23, c:0,  f:2,   max:500, def:150},
     {id:2, name:'White rice (dry)',     cat:'carb',    p:7,  c:80, f:0.6, max:200, def:60},
@@ -175,6 +194,7 @@ const DEFAULT = {
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
 if (!S || S.v !== 2) S = JSON.parse(JSON.stringify(DEFAULT));
+if (!S.meals) S.meals = [];   // older saves have no saved meals
 
 const save  = () => localStorage.setItem(KEY, JSON.stringify(S));
 const tpl   = () => S.templates.find(t => t.id === S.cur) || S.templates[0];
@@ -267,6 +287,7 @@ function render(){
     </div>`;
   }).join('') || '<div class="small">No foods yet. Add some from the library below.</div>';
 
+  renderMeals();
   renderLib();
   update();
 }
@@ -295,7 +316,7 @@ function update(skipId){
     const f = food(it.id); if (!f) continue;
     const u = unitOf(f);
     if (u === 'qty') hasQty = true;
-    const dv = +toDisp(u, amt[f.id] || 0).toFixed(u === 'oz' ? 1 : 0);   // what you'd actually weigh out
+    const dv = dispAmt(u, amt[f.id] || 0);
     const k = fromDisp(u, dv) / basisOf(f);
     if (it.id !== skipId) $('r'+f.id).value = dv;
     $('g'+f.id).textContent = dv + ' ' + u;
@@ -303,7 +324,7 @@ function update(skipId){
     $('pin'+f.id).textContent = it.pin != null ? 'pinned (tap: auto)' : 'auto';
     got[0] += f.p*k; got[1] += f.c*k; got[2] += f.f*k;
   }
-  const tg = t.target, kcal = x => Math.round(x[0]*4 + x[1]*4 + x[2]*9);
+  const tg = t.target, kcal = kcalOf;
   const diff = got.map((v, k) => v - tg[k]);
   const fmt = d => (d > 0 ? '+' : '') + d.toFixed(1);
   const off = diff.some(d => Math.abs(d) > 2);
@@ -354,6 +375,97 @@ function delTpl(){
   if (S.templates.length < 2) return alert('Keep at least one template.');
   if (!confirm('Delete template "' + tpl().name + '"?')) return;
   S.templates = S.templates.filter(t => t.id !== S.cur); S.cur = S.templates[0].id; save(); render();
+}
+
+// ---------- saved meals ----------
+// A saved meal is a snapshot: names, units, quantities and macros are copied in,
+// so it still reads correctly if you later edit or delete a food.
+function snapshotMeal(name){
+  const t = tpl(), amt = compute(t), items = [], tot = [0,0,0];
+  for (const it of t.items){
+    const f = food(it.id); if (!f) continue;
+    const u = unitOf(f);
+    const base = fromDisp(u, dispAmt(u, amt[f.id] || 0));   // the rounded amount you see on screen
+    if (!(base > 0)) continue;                              // left-out foods (0) are not part of the meal
+    const k = base / basisOf(f);
+    const row = {id:f.id, name:f.name, unit:u, amt:base, p:f.p*k, c:f.c*k, f:f.f*k};
+    items.push(row);
+    tot[0] += row.p; tot[1] += row.c; tot[2] += row.f;
+  }
+  return {
+    id: Date.now(), name, date: new Date().toISOString().slice(0, 10),
+    tplId: t.id, tplName: t.name, target: [...t.target], macros: tot, items
+  };
+}
+
+function saveMeal(){
+  const t = tpl();
+  if (!t.items.some(i => food(i.id))) return alert('Add some foods to the meal first.');
+  const name = (prompt('Name this meal (e.g. Chicken pita):') || '').trim();
+  if (!name) return;
+  const m = snapshotMeal(name);
+  if (!m.items.length) return alert('Every food is at 0, so there is nothing to save.');
+  const i = S.meals.findIndex(x => x.name.toLowerCase() === name.toLowerCase());
+  if (i >= 0){
+    if (!confirm(`A saved meal named "${S.meals[i].name}" already exists. Replace it?`)) return;
+    m.id = S.meals[i].id; S.meals[i] = m;
+  } else {
+    S.meals.unshift(m);
+  }
+  save(); renderMeals();
+  alert(`Saved "${name}".`);
+}
+
+function renderMeals(){
+  const q = $('mq').value.toLowerCase();
+  const list = S.meals.filter(m => m.name.toLowerCase().includes(q));
+  $('meals').innerHTML = list.map(m => {
+    const mac = m.macros, tg = m.target;
+    return `<div class="meal">
+      <div class="mname">${esc(m.name)}</div>
+      <div class="small">Template: ${esc(m.tplName || '?')} (target P${tg[0]} C${tg[1]} F${tg[2]}, ${kcalOf(tg)} kcal)${m.date ? ' | saved ' + esc(m.date) : ''}</div>
+      <div><b>Meal: P${r1(mac[0])} C${r1(mac[1])} F${r1(mac[2])} | ${kcalOf(mac)} kcal</b></div>
+      <details><summary>Ingredients (${m.items.length})</summary>
+        <ul>${m.items.map(r => `<li>${esc(r.name)}: <b>${dispAmt(r.unit, r.amt)} ${r.unit}</b> <span class="small">P${r1(r.p)} C${r1(r.c)} F${r1(r.f)}</span></li>`).join('')}</ul>
+      </details>
+      <div class="mbtns">
+        <button onclick="loadMeal(${m.id})">Load</button>
+        <button class="sec" onclick="renameMeal(${m.id})">Rename</button>
+        <button class="del" onclick="deleteMeal(${m.id})">Delete</button>
+      </div>
+    </div>`;
+  }).join('') || '<div class="small">No saved meals yet. Build a meal above and tap "Save this meal".</div>';
+}
+
+function loadMeal(id){
+  const m = S.meals.find(x => x.id === id); if (!m) return;
+  const t = tpl();
+  if (!confirm(`Load "${m.name}" into the "${t.name}" template?\nThis replaces that template's current foods and target.`)) return;
+  const items = [], skipped = [];
+  for (const r of m.items){
+    const f = food(r.id);
+    // skip foods that were deleted, or switched between weight and quantity since saving
+    if (!f || (unitOf(f) === 'qty') !== (r.unit === 'qty')) skipped.push(r.name);
+    else items.push({id:f.id, pin:r.amt});
+  }
+  t.items = items;
+  t.target = [...m.target];
+  save(); render();
+  window.scrollTo({top:0, behavior:'smooth'});
+  if (skipped.length) alert('These foods could not be loaded (deleted or changed units):\n' + skipped.join('\n'));
+}
+
+function renameMeal(id){
+  const m = S.meals.find(x => x.id === id); if (!m) return;
+  const n = (prompt('New name?', m.name) || '').trim();
+  if (n){ m.name = n; save(); renderMeals(); }
+}
+
+function deleteMeal(id){
+  const m = S.meals.find(x => x.id === id); if (!m) return;
+  if (!confirm(`Delete saved meal "${m.name}"?`)) return;
+  S.meals = S.meals.filter(x => x.id !== id);
+  save(); renderMeals();
 }
 
 // ---------- food form ----------
@@ -459,7 +571,7 @@ function saveFood(){
 }
 
 function deleteFood(id){
-  if (!confirm('Delete from library and all templates?')) return;
+  if (!confirm('Delete from library and all templates?\n(Saved meals keep their own copy of the ingredients.)')) return;
   S.foods = S.foods.filter(f => f.id !== id);
   S.templates.forEach(t => t.items = t.items.filter(i => i.id !== id));
   if (editId === id) resetForm();
@@ -570,7 +682,11 @@ function exportData(){
 function importData(e){
   const rd = new FileReader();
   rd.onload = () => {
-    try { const d = JSON.parse(rd.result); if (d.v !== 2) throw 0; S = d; save(); resetForm(); render(); }
+    try {
+      const d = JSON.parse(rd.result); if (d.v !== 2) throw 0;
+      if (!d.meals) d.meals = [];
+      S = d; save(); resetForm(); render();
+    }
     catch(x){ alert('Not a valid backup file.'); }
   };
   rd.readAsText(e.target.files[0]);
@@ -586,7 +702,7 @@ navigator.storage?.persist?.();
 if (!localStorage.getItem(KEY)) {
   fetch('mealmacros.json', {cache: 'no-store'})
     .then(r => r.ok ? r.json() : null)
-    .then(d => { if (d && d.v === 2) { S = d; save(); render(); } })
+    .then(d => { if (d && d.v === 2) { if (!d.meals) d.meals = []; S = d; save(); render(); } })
     .catch(() => {});
 }
 </script>
