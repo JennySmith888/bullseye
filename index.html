@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Meal Macros">
+<link rel="apple-touch-icon" href="icon.png">
 <title>Meal Macros</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <style>
@@ -18,19 +20,25 @@
   .chip.on{background:#0a84ff;color:#fff}
   .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .row input{flex:1;min-width:70px}
+  .row select{flex:1;min-width:110px}
   .card{padding:8px 0;border-bottom:1px solid #eee}
   .card .top{display:flex;align-items:center;gap:8px}
   .card .top b{flex:1}
   .g{font-size:20px;font-weight:600;min-width:70px;text-align:right}
   .card input[type=range]{width:100%;margin:6px 0 0;padding:0}
   .pinbtn{background:#e5e5ea;color:#555;font-size:12px;padding:4px 8px}
-  .card.pinned .pinbtn{background:#ff9f0a;color:#fff}
+  .card.pinned .pinbtn.pin{background:#ff9f0a;color:#fff}
   .small{font-size:12px;color:#666}
   table{width:100%;border-collapse:collapse}
   td,th{text-align:left;padding:4px 2px}
   .warn{color:#c00;font-size:13px;margin-top:6px}
   .lib{display:flex;align-items:center;gap:8px;padding:4px 0}
-  .lib span{flex:1}
+  .lib > span{flex:1}
+  .dcell{border-radius:6px;padding:4px 6px}
+  .d-red{background:#ffc9c9}
+  .d-yel{background:#fff3b0}
+  .d-blu{background:#c9e2ff}
+  .d-grn{background:#c9f2d0}
   #scanmodal{display:none;position:fixed;inset:0;background:#000;z-index:100;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px}
   #reader{width:100%;max-width:480px}
   #scanmodal .hint{color:#fff;font-size:14px;text-align:center}
@@ -78,8 +86,8 @@
   <div id="lib"></div>
 </section>
 
-<h2>New food</h2>
-<section>
+<h2 id="formtitle">New food</h2>
+<section id="formsec">
   <div class="row">
     <input id="bc" placeholder="Barcode" inputmode="numeric">
     <button onclick="scanThenLookup()">Scan</button>
@@ -93,16 +101,26 @@
       <option value="fat">Fat</option>
       <option value="other">Mixed / other</option>
     </select>
-    <input id="mx" type="number" placeholder="Max g" inputmode="decimal">
-    <input id="df" type="number" placeholder="Default g" inputmode="decimal">
+    <select id="unit" onchange="onUnitChange()">
+      <option value="g">Grams (g)</option>
+      <option value="oz">Ounces (oz)</option>
+      <option value="qty">Quantity (whole units)</option>
+    </select>
   </div>
-  <div class="small">Macros per 100 g</div>
   <div class="row">
-    <input id="p" type="number" placeholder="P" inputmode="decimal">
-    <input id="c" type="number" placeholder="C" inputmode="decimal">
-    <input id="f" type="number" placeholder="F" inputmode="decimal">
+    <input id="df" type="number" placeholder="Default (g)" inputmode="decimal" oninput="onServingChange()">
+    <input id="mx" type="number" placeholder="Max (g)" inputmode="decimal">
   </div>
-  <button onclick="addFood()">Save to library</button>
+  <div class="small" id="macrolabel" style="margin-top:6px"></div>
+  <div class="row">
+    <input id="p" type="number" placeholder="P" inputmode="decimal" oninput="macroEdited()">
+    <input id="c" type="number" placeholder="C" inputmode="decimal" oninput="macroEdited()">
+    <input id="f" type="number" placeholder="F" inputmode="decimal" oninput="macroEdited()">
+  </div>
+  <div class="row">
+    <button id="savebtn" onclick="saveFood()">Save to library</button>
+    <button id="cancelbtn" class="sec" style="display:none" onclick="resetForm()">Cancel edit</button>
+  </div>
 </section>
 
 <section>
@@ -117,9 +135,24 @@ const esc = s => String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>
 const KEY = 'mealmacros_v2';
 const I = (...ids) => ids.map(id => ({id, pin:null}));
 
+// ---------- units ----------
+// Amounts (max, def, pins, results) are stored in BASE units:
+//   g and oz foods -> grams        qty foods -> pieces
+// food.unit is only the display unit. food.p/c/f are the macros for food.basis
+// base units (basis = 100 for legacy per-100 g foods; = the default serving for new ones).
+const OZ = 28.3495;
+const unitOf   = f => f.unit || 'g';
+const basisOf  = f => f.basis || 100;
+const toDisp   = (u, b) => u === 'oz' ? b / OZ : b;
+const fromDisp = (u, d) => u === 'oz' ? d * OZ : d;
+const r1 = v => +(+v).toFixed(1);
+const r2 = v => +(+v).toFixed(2);
+const servLabel = f => r2(toDisp(unitOf(f), basisOf(f))) + ' ' + unitOf(f);
+const per = f => { const b = basisOf(f); return [f.p/b, f.c/b, f.f/b]; };
+
 // ---------- data model ----------
-// food: {id, name, cat, p, c, f (per 100 g), max, def, barcode?}
-// template: {id, name, target:[p,c,f], items:[{id, pin:null|grams}]}
+// food: {id, name, cat, unit?, basis?, p, c, f, max, def, barcode?}
+// template: {id, name, target:[p,c,f], items:[{id, pin:null|baseAmount}]}
 const DEFAULT = {
   v: 2, cur: 1,
   foods: [
@@ -148,25 +181,26 @@ const tpl   = () => S.templates.find(t => t.id === S.cur) || S.templates[0];
 const food  = id => S.foods.find(f => f.id === id);
 
 // ---------- solver ----------
-// Pinned foods are subtracted from the target. Free foods solve a bounded
-// least-squares problem with a weak pull toward each food's default amount.
-function compute(t){
-  const amt = {}, res = [...t.target], free = [];
-  for (const it of t.items){
-    const f = food(it.id); if (!f) continue;
-    if (it.pin != null){
-      amt[f.id] = it.pin;
-      res[0] -= f.p*it.pin/100; res[1] -= f.c*it.pin/100; res[2] -= f.f*it.pin/100;
-    } else free.push(f);
-  }
+// Bounded least squares over the free (unpinned) foods, with a weak pull toward each
+// food's default amount. Whole-unit (qty) foods are then rounded one at a time
+// (least rounding error first) and the remaining foods are re-solved around them.
+function solveFree(free, res){
   const n = free.length;
-  const A  = free.map(f => [f.p/100, f.c/100, f.f/100]);
-  const hi = free.map(f => f.max || 500);
+  const A  = free.map(per);
+  const hi = free.map(f => unitOf(f) === 'qty' ? Math.floor(f.max || 10) : (f.max || 500));
   const x0 = free.map((f, i) => Math.min(f.def || 0, hi[i]));
-  const x = x0.slice(), lam = 0.0005;
+  // Pull toward default. qty foods have large per-unit macros, so scale their pull
+  // to keep it comparable with gram-based foods.
+  const lam = free.map((f, j) => {
+    const base = 0.0005;
+    if (unitOf(f) !== 'qty') return base;
+    const nn = A[j][0]*A[j][0] + A[j][1]*A[j][1] + A[j][2]*A[j][2];
+    return base * Math.max(1, nn / 0.16);
+  });
+  const x = x0.slice();
   for (let it = 0; it < 2000; it++){
     for (let j = 0; j < n; j++){
-      let num = lam*x0[j], den = lam;
+      let num = lam[j]*x0[j], den = lam[j];
       for (let k = 0; k < 3; k++){
         let s = 0;
         for (let i = 0; i < n; i++) if (i !== j) s += A[i][k]*x[i];
@@ -176,7 +210,33 @@ function compute(t){
       x[j] = Math.min(hi[j], Math.max(0, num/den));
     }
   }
-  free.forEach((f, i) => amt[f.id] = x[i]);
+  return x;
+}
+
+function compute(t){
+  const amt = {}, res = [...t.target], free = [];
+  for (const it of t.items){
+    const f = food(it.id); if (!f) continue;
+    if (it.pin != null){
+      amt[f.id] = it.pin;
+      const k = it.pin / basisOf(f);
+      res[0] -= f.p*k; res[1] -= f.c*k; res[2] -= f.f*k;
+    } else free.push(f);
+  }
+  while (free.length){
+    const x = solveFree(free, res);
+    let best = -1, bestErr = Infinity;
+    free.forEach((f, i) => {
+      if (unitOf(f) !== 'qty') return;
+      const err = Math.abs(x[i] - Math.round(x[i]));
+      if (err < bestErr){ best = i; bestErr = err; }
+    });
+    if (best < 0){ free.forEach((f, i) => amt[f.id] = x[i]); break; }
+    const f = free[best], q = Math.round(x[best]), k = q / basisOf(f);
+    amt[f.id] = q;
+    res[0] -= f.p*k; res[1] -= f.c*k; res[2] -= f.f*k;
+    free.splice(best, 1);
+  }
   return amt;
 }
 
@@ -191,15 +251,19 @@ function render(){
 
   $('items').innerHTML = t.items.map(it => {
     const f = food(it.id); if (!f) return '';
+    const u = unitOf(f);
+    const smax = u === 'qty' ? Math.floor(f.max || 10) : r2(toDisp(u, f.max || 500));
+    const step = u === 'oz' ? 0.1 : 1;
     return `<div class="card" id="card${f.id}">
       <div class="top">
         <b>${esc(f.name)}</b>
         <span class="g" id="g${f.id}"></span>
-        <button class="pinbtn" id="pin${f.id}" onclick="unpin(${f.id})"></button>
+        <button class="pinbtn pin" id="pin${f.id}" onclick="unpin(${f.id})"></button>
+        <button class="pinbtn" onclick="editFood(${f.id})">edit</button>
         <button class="del" onclick="removeItem(${f.id})">x</button>
       </div>
-      <input type="range" id="r${f.id}" min="0" max="${f.max || 500}" step="1" oninput="slide(${f.id}, this.value)">
-      <div class="small">P${f.p} C${f.c} F${f.f} per 100 g</div>
+      <input type="range" id="r${f.id}" min="0" max="${smax}" step="${step}" oninput="slide(${f.id}, this.value)">
+      <div class="small">P${r1(f.p)} C${r1(f.c)} F${r1(f.f)} per ${servLabel(f)}</div>
     </div>`;
   }).join('') || '<div class="small">No foods yet. Add some from the library below.</div>';
 
@@ -216,8 +280,9 @@ function renderLib(){
     const list = S.foods.filter(f => f.cat === cat && !inMeal.has(f.id) && f.name.toLowerCase().includes(q));
     if (!list.length) continue;
     h += `<div class="small" style="margin-top:6px"><b>${label}</b></div>`;
-    h += list.map(f => `<div class="lib"><span>${esc(f.name)} <span class="small">P${f.p} C${f.c} F${f.f}</span></span>
+    h += list.map(f => `<div class="lib"><span>${esc(f.name)} <span class="small">P${r1(f.p)} C${r1(f.c)} F${r1(f.f)} per ${servLabel(f)}</span></span>
       <button class="sec" onclick="addItem(${f.id})">+ Add</button>
+      <button class="sec" onclick="editFood(${f.id})">Edit</button>
       <button class="del" onclick="deleteFood(${f.id})">x</button></div>`).join('');
   }
   $('lib').innerHTML = h || '<div class="small">Nothing to add.</div>';
@@ -225,29 +290,48 @@ function renderLib(){
 
 function update(skipId){
   const t = tpl(), amt = compute(t), got = [0,0,0];
+  let hasQty = false;
   for (const it of t.items){
     const f = food(it.id); if (!f) continue;
-    const g = Math.round(amt[f.id] || 0);
-    if (it.id !== skipId) $('r'+f.id).value = g;
-    $('g'+f.id).textContent = g + ' g';
+    const u = unitOf(f);
+    if (u === 'qty') hasQty = true;
+    const dv = +toDisp(u, amt[f.id] || 0).toFixed(u === 'oz' ? 1 : 0);   // what you'd actually weigh out
+    const k = fromDisp(u, dv) / basisOf(f);
+    if (it.id !== skipId) $('r'+f.id).value = dv;
+    $('g'+f.id).textContent = dv + ' ' + u;
     $('card'+f.id).classList.toggle('pinned', it.pin != null);
     $('pin'+f.id).textContent = it.pin != null ? 'pinned (tap: auto)' : 'auto';
-    got[0] += f.p*g/100; got[1] += f.c*g/100; got[2] += f.f*g/100;
+    got[0] += f.p*k; got[1] += f.c*k; got[2] += f.f*k;
   }
   const tg = t.target, kcal = x => Math.round(x[0]*4 + x[1]*4 + x[2]*9);
   const diff = got.map((v, k) => v - tg[k]);
   const fmt = d => (d > 0 ? '+' : '') + d.toFixed(1);
   const off = diff.some(d => Math.abs(d) > 2);
+
+  // color by absolute diff, using the rounded value that is displayed
+  const rank = ['d-grn', 'd-blu', 'd-yel', 'd-red'];
+  const lvl = d => { const a = Math.abs(+d.toFixed(1)); return a > 10 ? 3 : a > 5 ? 2 : a > 1 ? 1 : 0; };
+  const cls = d => 'dcell ' + rank[lvl(d)];
+  const kcalCls = 'dcell ' + rank[Math.max(...diff.map(lvl))];
+
   $('totals').innerHTML =
     `<table class="small"><tr><th></th><th>P</th><th>C</th><th>F</th><th>kcal</th></tr>
      <tr><td>Target</td><td>${tg[0]}</td><td>${tg[1]}</td><td>${tg[2]}</td><td>${kcal(tg)}</td></tr>
      <tr><td><b>Result</b></td><td><b>${got[0].toFixed(1)}</b></td><td><b>${got[1].toFixed(1)}</b></td><td><b>${got[2].toFixed(1)}</b></td><td><b>${kcal(got)}</b></td></tr>
-     <tr><td>Diff</td><td>${fmt(diff[0])}</td><td>${fmt(diff[1])}</td><td>${fmt(diff[2])}</td><td>${fmt(kcal(got) - kcal(tg))}</td></tr></table>` +
-    (off ? `<div class="warn">Can't hit the target with the current foods/pins/limits. Release a pin, add a food, or raise a max.</div>` : '');
+     <tr><td>Diff</td>
+       <td class="${cls(diff[0])}">${fmt(diff[0])}</td>
+       <td class="${cls(diff[1])}">${fmt(diff[1])}</td>
+       <td class="${cls(diff[2])}">${fmt(diff[2])}</td>
+       <td class="${kcalCls}">${fmt(kcal(got) - kcal(tg))}</td></tr></table>` +
+    (off ? `<div class="warn">Can't hit the target with the current foods/pins/limits${hasQty ? ' (whole-unit foods can leave a small gap)' : ''}. Release a pin, add a food, or raise a max.</div>` : '');
 }
 
 // ---------- interactions ----------
-function slide(id, v){ tpl().items.find(i => i.id === id).pin = +v; save(); update(id); }
+function slide(id, v){
+  const it = tpl().items.find(i => i.id === id), f = food(id);
+  it.pin = fromDisp(unitOf(f), +v);
+  save(); update(id);
+}
 function unpin(id){ tpl().items.find(i => i.id === id).pin = null; save(); update(); }
 function releaseAll(){ tpl().items.forEach(i => i.pin = null); save(); update(); }
 function addItem(id){
@@ -272,24 +356,113 @@ function delTpl(){
   S.templates = S.templates.filter(t => t.id !== S.cur); S.cur = S.templates[0].id; save(); render();
 }
 
-// ---------- food library ----------
-function addFood(){
+// ---------- food form ----------
+// P/C/F in the form are for the DEFAULT amount (in the selected unit), not per 100 g.
+let editId = null;      // id of the food being edited, or null for a new food
+let lookup100 = null;   // per-100 g macros from Open Food Facts; used to rescale when the default changes
+let formUnit = 'g';
+
+function updateMacroLabel(){
+  const u = $('unit').value, d = $('df').value;
+  $('df').placeholder = u === 'qty' ? 'Default qty (e.g. 1)' : `Default (${u})`;
+  $('mx').placeholder = u === 'qty' ? 'Max qty (e.g. 4)'     : `Max (${u})`;
+  $('macrolabel').textContent = +d > 0
+    ? `Macros (g) for the default amount: ${d} ${u}`
+    : 'Enter the default amount first. The macros below are for that amount.';
+}
+
+function onUnitChange(){
+  const nu = $('unit').value, ou = formUnit;
+  if (nu === ou) return;
+  if (nu === 'qty' || ou === 'qty'){
+    // weight vs. count are different definitions of a serving: start those fields over
+    ['df','mx','p','c','f'].forEach(i => $(i).value = '');
+    lookup100 = null;
+  } else {
+    // g <-> oz: same physical amount, so convert the amounts and keep the macros
+    const factor = nu === 'oz' ? 1 / OZ : OZ;
+    ['df','mx'].forEach(id => {
+      const v = +$(id).value;
+      if (v > 0) $(id).value = +(v * factor).toFixed(nu === 'oz' ? 2 : 0);
+    });
+  }
+  formUnit = nu;
+  updateMacroLabel();
+}
+
+function applyLookup(){
+  const d = +$('df').value;
+  if (!lookup100 || !(d > 0)) return;
+  const base = fromDisp($('unit').value, d);
+  ['p','c','f'].forEach((id, k) => $(id).value = r2(lookup100[k] * base / 100));
+}
+function onServingChange(){ applyLookup(); updateMacroLabel(); }
+function macroEdited(){ lookup100 = null; }   // you typed your own numbers: stop auto-scaling
+
+function resetForm(){
+  ['bc','nm','p','c','f','mx','df'].forEach(i => $(i).value = '');
+  $('unit').value = 'g'; formUnit = 'g'; $('cat').value = 'protein';
+  editId = null; lookup100 = null;
+  $('formtitle').textContent = 'New food';
+  $('savebtn').textContent = 'Save to library';
+  $('cancelbtn').style.display = 'none';
+  updateMacroLabel();
+}
+
+function editFood(id){
+  const f = food(id); if (!f) return;
+  const u = unitOf(f), d = f.def || basisOf(f), k = d / basisOf(f);
+  editId = id; lookup100 = null; formUnit = u;
+  $('unit').value = u; $('nm').value = f.name; $('cat').value = f.cat;
+  $('bc').value = f.barcode || '';
+  $('df').value = r2(toDisp(u, d));
+  $('mx').value = r2(toDisp(u, f.max || d));
+  $('p').value = r2(f.p * k); $('c').value = r2(f.c * k); $('f').value = r2(f.f * k);
+  $('formtitle').textContent = 'Edit food';
+  $('savebtn').textContent = 'Save changes';
+  $('cancelbtn').style.display = '';
+  updateMacroLabel();
+  $('formsec').scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+function saveFood(){
   const name = $('nm').value.trim();
   if (!name) return alert('Name required');
-  const max = +$('mx').value || 300;
-  S.foods.push({
-    id: Date.now(), name, cat: $('cat').value,
+  const unit = $('unit').value;
+  let def = +$('df').value, max = +$('mx').value;
+  if (!(def > 0)) return alert('Enter a default amount greater than 0. The P/C/F values are for that amount.');
+  if (unit === 'qty'){ def = Math.max(1, Math.round(def)); if (max > 0) max = Math.max(1, Math.round(max)); }
+
+  const defB = fromDisp(unit, def);
+  let maxB = max > 0 ? fromDisp(unit, max) : (unit === 'qty' ? 10 : 300);
+  maxB = Math.max(maxB, defB);
+
+  const obj = {
+    id: editId || Date.now(), name, cat: $('cat').value, unit,
     p: +$('p').value || 0, c: +$('c').value || 0, f: +$('f').value || 0,
-    max, def: Math.min(+$('df').value || 50, max),
+    basis: defB, max: maxB, def: defB,
     barcode: $('bc').value.trim() || undefined
-  });
-  ['bc','nm','p','c','f','mx','df'].forEach(i => $(i).value = '');
-  save(); renderLib();
+  };
+
+  if (editId){
+    const old = food(editId);
+    const familyChanged = (unitOf(old) === 'qty') !== (unit === 'qty');
+    S.templates.forEach(t => t.items.forEach(i => {
+      if (i.id !== editId || i.pin == null) return;
+      i.pin = familyChanged ? null : Math.min(i.pin, maxB);   // old pins may not make sense any more
+    }));
+    S.foods[S.foods.findIndex(x => x.id === editId)] = obj;
+  } else {
+    S.foods.push(obj);
+  }
+  resetForm(); save(); render();
 }
+
 function deleteFood(id){
   if (!confirm('Delete from library and all templates?')) return;
   S.foods = S.foods.filter(f => f.id !== id);
   S.templates.forEach(t => t.items = t.items.filter(i => i.id !== id));
+  if (editId === id) resetForm();
   save(); render();
 }
 
@@ -358,7 +531,7 @@ function guessCat(p, c, f){
 async function lookup(){
   const code = $('bc').value.trim(); if (!code) return;
 
-  const have = S.foods.find(f => f.barcode && normCode(f.barcode) === normCode(code));
+  const have = !editId && S.foods.find(f => f.barcode && normCode(f.barcode) === normCode(code));
   if (have){
     if (confirm(`"${have.name}" is already in your library.\nAdd it to "${tpl().name}"?`)) addItem(have.id);
     $('bc').value = '';
@@ -372,12 +545,19 @@ async function lookup(){
     const n = j.product.nutriments || {};
     const p = n.proteins_100g, c = n.carbohydrates_100g, f = n.fat_100g;
     $('nm').value = [j.product.brands, j.product.product_name].filter(Boolean).join(' - ');
-    $('p').value = p ?? '';
-    $('c').value = c ?? '';
-    $('f').value = f ?? '';
     $('cat').value = guessCat(p || 0, c || 0, f || 0);
+
+    const u = $('unit').value;
+    if (u === 'qty'){
+      lookup100 = null;
+      return alert('Found it, but Open Food Facts lists macros per 100 g. For a quantity food, enter the macros for the default quantity from the label.');
+    }
+    lookup100 = [p || 0, c || 0, f || 0];
+    if (!(+$('df').value > 0)) $('df').value = u === 'oz' ? 4 : 100;
+    applyLookup();
+    updateMacroLabel();
     if (p == null || c == null || f == null) alert('Some macros were missing. Fill them in from the label.');
-    else alert('Found it. Check the values against the label, pick max/default grams, then Save.');
+    else alert('Found it. Macros are scaled to your default amount (change the default and they rescale). Check them against the label, set a max, then Save.');
   } catch(e){ alert('Lookup failed (offline?). Enter manually.'); }
 }
 
@@ -390,13 +570,25 @@ function exportData(){
 function importData(e){
   const rd = new FileReader();
   rd.onload = () => {
-    try { const d = JSON.parse(rd.result); if (d.v !== 2) throw 0; S = d; save(); render(); }
+    try { const d = JSON.parse(rd.result); if (d.v !== 2) throw 0; S = d; save(); resetForm(); render(); }
     catch(x){ alert('Not a valid backup file.'); }
   };
   rd.readAsText(e.target.files[0]);
 }
 
+resetForm();
 render();
+
+// Ask the browser not to evict our storage (not guaranteed)
+navigator.storage?.persist?.();
+
+// First run on a new device: seed from the repo copy if nothing is saved locally
+if (!localStorage.getItem(KEY)) {
+  fetch('mealmacros.json', {cache: 'no-store'})
+    .then(r => r.ok ? r.json() : null)
+    .then(d => { if (d && d.v === 2) { S = d; save(); render(); } })
+    .catch(() => {});
+}
 </script>
 </body>
 </html>
